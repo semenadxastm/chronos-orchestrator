@@ -10,3 +10,6 @@ build
 
 # AI developer context (local only, never committed)
 AGENTS.md
+
+# Ignore IDE build output
+bin/

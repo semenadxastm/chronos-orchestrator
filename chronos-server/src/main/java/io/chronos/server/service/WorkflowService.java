@@ -7,12 +7,17 @@ import com.google.protobuf.util.JsonFormat;
 import io.chronos.proto.HistoryEvent;
 import io.chronos.proto.TaskCompleted;
 import io.chronos.proto.TaskFailed;
+import io.chronos.proto.TaskPayload;
+import io.chronos.proto.TaskScheduled;
+import io.chronos.proto.WorkflowExecutionStarted;
 import io.chronos.server.domain.EventType;
 import io.chronos.server.domain.WorkflowState;
+import io.chronos.server.domain.WorkflowStatus;
 import io.chronos.server.entity.EventHistoryEntity;
 import io.chronos.server.entity.WorkflowExecutionEntity;
 import io.chronos.server.engine.WorkflowStateMachine;
 import io.chronos.server.exception.WorkflowNotFoundException;
+import io.chronos.server.messaging.KafkaTaskPublisher;
 import io.chronos.server.repository.EventHistoryRepository;
 import io.chronos.server.repository.WorkflowExecutionRepository;
 import java.time.Instant;
@@ -39,15 +44,18 @@ public class WorkflowService {
     private final EventHistoryRepository eventHistoryRepository;
     private final WorkflowExecutionRepository workflowExecutionRepository;
     private final WorkflowStateMachine workflowStateMachine;
+    private final KafkaTaskPublisher kafkaTaskPublisher;
 
     public WorkflowService(
         EventHistoryRepository eventHistoryRepository,
         WorkflowExecutionRepository workflowExecutionRepository,
-        WorkflowStateMachine workflowStateMachine
+        WorkflowStateMachine workflowStateMachine,
+        KafkaTaskPublisher kafkaTaskPublisher
     ) {
         this.eventHistoryRepository = eventHistoryRepository;
         this.workflowExecutionRepository = workflowExecutionRepository;
         this.workflowStateMachine = workflowStateMachine;
+        this.kafkaTaskPublisher = kafkaTaskPublisher;
     }
 
     /**
@@ -88,6 +96,68 @@ public class WorkflowService {
 
         persistEvent(workflowId, EventType.TASK_FAILED, event);
         evaluate(workflowId);
+    }
+
+    /**
+     * Starts a new workflow execution: creates the execution row, appends the
+     * {@code WORKFLOW_EXECUTION_STARTED} event, schedules one task per requested
+     * task type (appending {@code TASK_SCHEDULED} events), and publishes each
+     * task to Kafka for worker dispatch.
+     *
+     * @param workflowType the logical workflow type
+     * @param input        the serialized workflow input
+     * @param taskTypes    the task types to schedule, in order
+     * @return the new workflow id
+     */
+    @Transactional
+    public String startWorkflow(String workflowType, ByteString input, List<String> taskTypes) {
+        String workflowId = UUID.randomUUID().toString();
+
+        WorkflowExecutionEntity workflow = WorkflowExecutionEntity.builder()
+            .workflowId(workflowId)
+            .workflowType(workflowType)
+            .status(WorkflowStatus.RUNNING)
+            .build();
+        workflowExecutionRepository.save(workflow);
+
+        persistEvent(workflowId, EventType.WORKFLOW_EXECUTION_STARTED,
+            HistoryEvent.newBuilder()
+                .setWorkflowExecutionStarted(WorkflowExecutionStarted.newBuilder()
+                    .setWorkflowId(workflowId)
+                    .setWorkflowType(workflowType)
+                    .setInput(TaskPayload.newBuilder().setInput(input).build()))
+                .build());
+
+        for (String taskType : taskTypes) {
+            scheduleTask(workflowId, taskType, input);
+        }
+
+        log.info("Started workflow {} (type={}) with {} task(s)",
+            workflowId, workflowType, taskTypes.size());
+        return workflowId;
+    }
+
+    private void scheduleTask(String workflowId, String taskType, ByteString input) {
+        String taskId = UUID.randomUUID().toString();
+
+        TaskPayload payload = TaskPayload.newBuilder()
+            .setTaskId(taskId)
+            .setWorkflowId(workflowId)
+            .setTaskType(taskType)
+            .setInput(input)
+            .build();
+
+        persistEvent(workflowId, EventType.TASK_SCHEDULED,
+            HistoryEvent.newBuilder()
+                .setTaskScheduled(TaskScheduled.newBuilder()
+                    .setTaskId(taskId)
+                    .setTaskType(taskType)
+                    .setPayload(payload))
+                .build());
+
+        kafkaTaskPublisher.publish(payload);
+        log.info("Scheduled task {} (type={}) for workflow {}",
+            taskId, taskType, workflowId);
     }
 
     private void persistEvent(String workflowId, EventType eventType, HistoryEvent event) {

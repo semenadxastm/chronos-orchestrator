@@ -20,4 +20,16 @@ dependencies {
     // Boilerplate
     compileOnly 'org.projectlombok:lombok'
     annotationProcessor 'org.projectlombok:lombok'
+
+    // Testing
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'org.testcontainers:postgresql'
+    testImplementation 'org.testcontainers:junit-jupiter'
+    testImplementation 'org.testcontainers:kafka'
+    testImplementation project(':chronos-worker-client')
+}
+
+// JUnit 5 (Jupiter) is the test framework
+tasks.named('test') {
+    useJUnitPlatform()
 }

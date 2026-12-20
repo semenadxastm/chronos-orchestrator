@@ -21,11 +21,14 @@ import io.chronos.server.messaging.KafkaTaskPublisher;
 import io.chronos.server.repository.EventHistoryRepository;
 import io.chronos.server.repository.WorkflowExecutionRepository;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Coordinates mutations to the event store and the derived workflow lifecycle.
@@ -128,16 +131,29 @@ public class WorkflowService {
                     .setInput(TaskPayload.newBuilder().setInput(input).build()))
                 .build());
 
+        List<TaskPayload> tasksToPublish = new ArrayList<>();
         for (String taskType : taskTypes) {
-            scheduleTask(workflowId, taskType, input);
+            tasksToPublish.add(scheduleTask(workflowId, taskType, input));
         }
+
+        // Publish to Kafka only AFTER the transaction commits, so a worker can
+        // never observe a task before its TASK_SCHEDULED event (and the
+        // workflow row) is durable.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == TransactionSynchronization.STATUS_COMMITTED) {
+                    tasksToPublish.forEach(kafkaTaskPublisher::publish);
+                }
+            }
+        });
 
         log.info("Started workflow {} (type={}) with {} task(s)",
             workflowId, workflowType, taskTypes.size());
         return workflowId;
     }
 
-    private void scheduleTask(String workflowId, String taskType, ByteString input) {
+    private TaskPayload scheduleTask(String workflowId, String taskType, ByteString input) {
         String taskId = UUID.randomUUID().toString();
 
         TaskPayload payload = TaskPayload.newBuilder()
@@ -155,12 +171,16 @@ public class WorkflowService {
                     .setPayload(payload))
                 .build());
 
-        kafkaTaskPublisher.publish(payload);
         log.info("Scheduled task {} (type={}) for workflow {}",
             taskId, taskType, workflowId);
+        return payload;
     }
 
     private void persistEvent(String workflowId, EventType eventType, HistoryEvent event) {
+        // Serialize concurrent appends for the same workflow so sequence ids
+        // are allocated without races.
+        workflowExecutionRepository.findByIdForUpdate(workflowId);
+
         long nextSequenceId = eventHistoryRepository.findMaxSequenceIdByWorkflowId(workflowId) + 1;
         Instant eventTime = Instant.now();
 

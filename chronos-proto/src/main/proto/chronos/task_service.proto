@@ -51,6 +51,23 @@ message RecordTaskFailureResponse {
   bool acknowledged = 1;
 }
 
+// Request to start a new workflow execution and schedule its initial tasks.
+message StartWorkflowRequest {
+  // Logical type of the workflow, e.g. "ORDER_CHECKOUT".
+  string workflow_type = 1;
+
+  // Optional serialized input (JSON) supplied to the workflow and its tasks.
+  bytes input = 2;
+
+  // Task types to schedule in order, e.g. PROCESS_PAYMENT, RESERVE_INVENTORY.
+  repeated string task_types = 3;
+}
+
+message StartWorkflowResponse {
+  // The id of the newly created workflow execution.
+  string workflow_id = 1;
+}
+
 // TaskService is the RPC contract between chronos-server and worker clients.
 //
 // PollTaskQueue is a unary long-poll: the server holds the request open up to
@@ -66,4 +83,7 @@ service TaskService {
 
   // Reports the failure of a previously polled task.
   rpc RecordTaskFailure(RecordTaskFailureRequest) returns (RecordTaskFailureResponse);
+
+  // Starts a new workflow execution and schedules its initial tasks.
+  rpc StartWorkflow(StartWorkflowRequest) returns (StartWorkflowResponse);
 }

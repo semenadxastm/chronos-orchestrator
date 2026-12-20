@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: chronos-server
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${CHRONOS_DB_URL:jdbc:postgresql://localhost:5432/chronos}
+    username: ${CHRONOS_DB_USER:chronos}
+    password: ${CHRONOS_DB_PASSWORD:chronos}
+  jpa:
+    hibernate:
+      ddl-auto: update
+  kafka:
+    bootstrap-servers: ${CHRONOS_KAFKA_BOOTSTRAP:localhost:9092}
+
+# gRPC server port
+grpc:
+  server:
+    port: ${CHRONOS_GRPC_PORT:9090}
+
+# Embedded web server (kept separate from the gRPC port)
+server:
+  port: 8081

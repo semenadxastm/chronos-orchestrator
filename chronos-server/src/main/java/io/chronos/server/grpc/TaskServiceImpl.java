@@ -7,6 +7,8 @@ import io.chronos.proto.RecordTaskCompletionRequest;
 import io.chronos.proto.RecordTaskCompletionResponse;
 import io.chronos.proto.RecordTaskFailureRequest;
 import io.chronos.proto.RecordTaskFailureResponse;
+import io.chronos.proto.StartWorkflowRequest;
+import io.chronos.proto.StartWorkflowResponse;
 import io.chronos.proto.TaskServiceGrpc;
 import io.chronos.server.exception.WorkflowNotFoundException;
 import io.chronos.server.messaging.TaskQueue;
@@ -149,6 +151,29 @@ public class TaskServiceImpl extends TaskServiceGrpc.TaskServiceImplBase {
             log.error("Failed to record task failure for task {}", request.getTaskId(), e);
             responseObserver.onError(Status.INTERNAL
                 .withDescription("Failed to record task failure")
+                .withCause(e)
+                .asRuntimeException());
+        }
+    }
+
+    @Override
+    public void startWorkflow(
+        StartWorkflowRequest request,
+        StreamObserver<StartWorkflowResponse> responseObserver
+    ) {
+        try {
+            String workflowId = workflowService.startWorkflow(
+                request.getWorkflowType(),
+                request.getInput(),
+                request.getTaskTypesList());
+            responseObserver.onNext(StartWorkflowResponse.newBuilder()
+                .setWorkflowId(workflowId)
+                .build());
+            responseObserver.onCompleted();
+        } catch (Exception e) {
+            log.error("Failed to start workflow of type {}", request.getWorkflowType(), e);
+            responseObserver.onError(Status.INTERNAL
+                .withDescription("Failed to start workflow")
                 .withCause(e)
                 .asRuntimeException());
         }

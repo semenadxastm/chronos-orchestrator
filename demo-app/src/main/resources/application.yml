@@ -1,6 +1,9 @@
 spring:
   application:
     name: demo-app
+  threads:
+    virtual:
+      enabled: true
 
 # Worker-client configuration
 chronos:
